@@ -754,10 +754,52 @@ def startup_checks():
         f"Daily report: 10 PM IST\n"
         f"Status: Running"
     )
+def apply_requested_reset():
+    """
+    Performs a one-time reset when Railway variable RESET_BOT=true.
+    It refuses to reset if OANDA has any open trades.
+    """
+    if os.getenv("RESET_BOT", "").strip().lower() != "true":
+        return
 
+    acc = get_account_summary()
+
+    if acc["open_trade_count"] > 0:
+        alert(
+            "RESET REFUSED\n"
+            "OANDA still has one or more open trades.\n"
+            "Close all trades, then redeploy."
+        )
+        return
+
+    state = load_state()
+
+    state["halted"] = False
+    state["peak_nav"] = None
+    state["day_start_nav"] = None
+    state["day"] = None
+    state["trades_today"] = 0
+
+    state["trade_id"] = None
+    state["side"] = None
+    state["entry"] = None
+    state["stop"] = None
+    state["target"] = None
+    state["units"] = 0
+    state["opened_at"] = None
+
+    save_state(state)
+
+    alert(
+        "BOT RESET COMPLETED\n"
+        "Halted status removed.\n"
+        "New drawdown tracking will start from the current NAV.\n"
+        "Now remove RESET_BOT from Railway Variables."
+    )
 
 def main():
     startup_checks()
+    apply_requested_reset()
     error_streak = 0
 
     while True:
