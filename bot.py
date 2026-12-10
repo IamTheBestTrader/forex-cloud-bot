@@ -796,10 +796,47 @@ def apply_requested_reset():
         "New drawdown tracking will start from the current NAV.\n"
         "Now remove RESET_BOT from Railway Variables."
     )
+def place_test_trade():
+    """One-time proof test. Set FORCE_TEST_TRADE=true in Railway.
+    Opens a tiny 100-unit BUY so you can see the whole system work.
+    This is NOT a strategy signal."""
+    if os.getenv("FORCE_TEST_TRADE", "").strip().lower() != "true":
+        return
 
+    if market_closed():
+        alert("TEST TRADE SKIPPED: forex market is closed right now.")
+        return
+
+    acc = get_account_summary()
+    if acc["open_trade_count"] > 0:
+        alert("TEST TRADE SKIPPED: account already has an open trade.")
+        return
+
+    state = load_state()
+    if state.get("trade_id"):
+        alert("TEST TRADE SKIPPED: bot is already tracking a trade.")
+        return
+
+    df = get_candles()
+    last = df.iloc[-1]
+    atr = float(last["atr"])
+    bid, ask, spread_pips = get_pricing()
+
+    stop = round(ask - ATR_STOP * atr, 5)
+    target = round(ask + ATR_TARGET * atr, 5)
+
+    alert("TEST TRADE: placing a small 100-unit BUY to prove the system works.")
+
+    place_trade(
+        state, "BUY", 100, stop, target,
+        "MANUAL TEST TRADE (not a strategy signal)",
+        float(last["rsi"]), atr, spread_pips
+    )
+    save_state(state)
 def main():
     startup_checks()
     apply_requested_reset()
+    place_test_trade()
     error_streak = 0
 
     while True:
