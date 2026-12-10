@@ -617,12 +617,17 @@ def tick():
         print("Report error:", e, flush=True)
 
     if os.path.exists(STOP_FILE):
+        print("PAUSED: STOP file exists in data folder.", flush=True)
         return
+
     if state.get("halted"):
+        print("HALTED: bot is halted. Reset needed.", flush=True)
         return
 
     acc = get_account_summary()
+
     if acc["currency"] != "USD":
+        print(f"STOPPED: account currency is {acc['currency']}, not USD.", flush=True)
         return
 
     nav = acc["nav"]
@@ -637,27 +642,41 @@ def tick():
     time_exit_guard(state)
 
     if market_closed():
+        print("MARKET CLOSED: sleeping.", flush=True)
         save_state(state)
         return
 
-    # block if there is any OANDA position we did not open
     if acc["open_trade_count"] > 0 and not state.get("trade_id"):
+        print(
+            f"BLOCKED: OANDA has {acc['open_trade_count']} open trade(s) "
+            f"not opened by this bot. Close them to allow bot trades.",
+            flush=True
+        )
         save_state(state)
         return
 
     if state.get("trade_id"):
+        print(
+            f"IN TRADE: {state.get('side')} {state.get('units')} units, "
+            f"entry {state.get('entry')}. Watching it.",
+            flush=True
+        )
         save_state(state)
         return
 
     if daily_loss_guard(state, nav):
+        print(f"DAILY LOSS LIMIT: no new trades today. NAV={round(nav, 2)}", flush=True)
         save_state(state)
         return
 
     if state.get("trades_today", 0) >= MAX_TRADES_PER_DAY:
+        print(f"DAILY TRADE LIMIT: already made {MAX_TRADES_PER_DAY} trades today.", flush=True)
         save_state(state)
         return
 
     if in_cooldown(state):
+        last_close = state.get("last_closed_at", "unknown")
+        print(f"COOLDOWN: waiting {COOLDOWN_MINUTES} min after last close at {last_close}", flush=True)
         save_state(state)
         return
 
@@ -666,6 +685,7 @@ def tick():
     bar_time = df.index[-1]
 
     if state.get("last_signal_bar") == bar_time:
+        print("WAITING: same candle as last check. Next decision on the new 15-minute candle.", flush=True)
         save_state(state)
         return
 
@@ -673,6 +693,24 @@ def tick():
 
     if side is None:
         state["last_signal_bar"] = bar_time
+        close_val = float(last["close"])
+        ema_f = float(last["ema_fast"])
+        ema_s = float(last["ema_slow"])
+        rsi_val = float(last["rsi"])
+        atr_val = float(last["atr"])
+        trend = "UP" if ema_f > ema_s else "DOWN" if ema_f < ema_s else "FLAT"
+        dist = abs(close_val - ema_f) / atr_val if atr_val > 0 else 999
+        print(
+            f"NO SIGNAL | trend={trend} | "
+            f"price={close_val:.5f} | "
+            f"EMA20={ema_f:.5f} | "
+            f"EMA50={ema_s:.5f} | "
+            f"RSI={round(rsi_val, 1)} | "
+            f"ATR={round(atr_val * 10000, 1)}pips | "
+            f"dist={round(dist, 2)}ATR | "
+            f"reason={reason}",
+            flush=True
+        )
         save_state(state)
         return
 
@@ -680,19 +718,23 @@ def tick():
 
     atr = float(last["atr"])
     atr_pips = atr * 10000
+
     if atr_pips < MIN_ATR_PIPS:
+        print(f"SIGNAL SKIPPED ({side}): market too flat, ATR only {round(atr_pips, 2)} pips.", flush=True)
         append_csv(SIGNALS_FILE, {
             "time_ist": now_ist().strftime("%Y-%m-%d %H:%M"),
             "action": f"SKIP_LOWVOL_{side}",
             "rsi": round(float(last["rsi"]), 2),
             "atr": round(atr, 6),
-            "reason": f"ATR only {round(atr_pips,2)} pips"
+            "reason": f"ATR only {round(atr_pips, 2)} pips"
         })
         save_state(state)
         return
 
     bid, ask, spread_pips = get_pricing()
+
     if spread_pips > MAX_SPREAD_PIPS:
+        print(f"SIGNAL SKIPPED ({side}): spread too high, {round(spread_pips, 2)} pips.", flush=True)
         append_csv(SIGNALS_FILE, {
             "time_ist": now_ist().strftime("%Y-%m-%d %H:%M"),
             "action": f"SKIP_SPREAD_{side}",
@@ -715,20 +757,26 @@ def tick():
 
     risk_per_unit = abs(entry_est - stop)
     if risk_per_unit <= 0:
+        print("SIGNAL SKIPPED: risk calculation was zero.", flush=True)
         save_state(state)
         return
 
     budget = nav * RISK_PCT
     units = min(int(budget / risk_per_unit), MAX_UNITS)
+
     if units < 1:
+        print("SIGNAL SKIPPED: calculated trade size below 1 unit.", flush=True)
         save_state(state)
         return
+
+    print(f"SIGNAL FOUND: {side}. Placing order now.", flush=True)
 
     place_trade(
         state, side, units, stop, target,
         reason, float(last["rsi"]), atr, spread_pips
     )
     save_state(state)
+
 
 
 def startup_checks():
